@@ -26,7 +26,9 @@
     topCount: 0,
     nestedCount: 0,
     requestCount: 0,
-    startedAt: 0
+    startedAt: 0,
+    lastText: "",
+    lastSummary: ""
   };
 
   const OPTION_KEY = "bce-options";
@@ -62,6 +64,7 @@
         <div class="bce-status" data-bce-status>准备好了。打开视频页后点提取并复制。</div>
         <div class="bce-row">
           <button class="bce-button bce-button-primary" data-bce-start>提取并复制</button>
+          <button class="bce-button bce-button-secondary" data-bce-recopy disabled>再复制</button>
           <button class="bce-button bce-button-secondary" data-bce-stop disabled>停止</button>
         </div>
         <div class="bce-muted">默认复制 TXT 语料到剪贴板，适合直接粘给 AI。</div>
@@ -84,6 +87,12 @@
 
     panel.querySelector("[data-bce-stop]").addEventListener("click", () => {
       cancelExport();
+    });
+
+    panel.querySelector("[data-bce-recopy]").addEventListener("click", () => {
+      recopyLastText().catch((error) => {
+        setStatus(error.message || String(error), "error");
+      });
     });
 
     panel.querySelector("[data-bce-collapse]").addEventListener("click", (event) => {
@@ -160,6 +169,13 @@
     panel.querySelector("[data-bce-start]").textContent = output === "clipboard_txt" ? "提取并复制" : "开始导出";
   }
 
+  function updateRecopyButton(panel = document.querySelector(".bce-panel")) {
+    if (!panel) {
+      return;
+    }
+    panel.querySelector("[data-bce-recopy]").disabled = state.running || !state.lastText;
+  }
+
   function togglePanel() {
     const panel = document.querySelector(".bce-panel");
     if (!panel) {
@@ -167,6 +183,7 @@
     }
     if (panel.classList.contains("bce-collapsed")) {
       expandPanel();
+      updateRecopyButton();
     } else {
       collapsePanel();
     }
@@ -213,6 +230,7 @@
     }
     panel.querySelector("[data-bce-start]").disabled = running;
     panel.querySelector("[data-bce-stop]").disabled = !running;
+    panel.querySelector("[data-bce-recopy]").disabled = running || !state.lastText;
     panel.querySelector("[data-bce-nested]").disabled = running;
     panel.querySelector("[data-bce-output]").disabled = running;
   }
@@ -542,9 +560,13 @@
     const safeTitle = sanitizeFileName(video.title || video.bvid);
     const stamp = formatStamp(new Date());
     const readableRows = buildReadableRows(state.rows);
+    const plainText = toPlainText(readableRows, video);
+    state.lastText = plainText;
+    state.lastSummary = `${video.title || video.bvid}，${readableRows.length} 条`;
+    updateRecopyButton();
 
     if (output === "clipboard_txt") {
-      await copyText(toPlainText(readableRows, video));
+      await copyText(plainText);
       return;
     }
 
@@ -602,6 +624,15 @@
     if (!ok) {
       throw new Error("复制到剪贴板失败，请改用下载 CSV/JSON。");
     }
+  }
+
+  async function recopyLastText() {
+    if (!state.lastText) {
+      throw new Error("还没有上次提取结果，请先提取一次。");
+    }
+    await copyText(state.lastText);
+    setStatus(`已再次复制上次结果。\n${state.lastSummary}`, "success");
+    window.setTimeout(collapsePanel, 800);
   }
 
   function toCsv(rows) {
