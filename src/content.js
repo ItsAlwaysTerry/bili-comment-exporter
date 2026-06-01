@@ -296,9 +296,15 @@
       return;
     }
 
-    await exportRows(video, options.output);
+    const result = await exportRows(video, options.output);
     setRunning(false);
     state.abortController = null;
+    if (result?.copied === false) {
+      setStatus(`${summaryText("已提取，但自动复制被浏览器拦截。")}\n请点「再复制」。`, "error");
+      expandPanel();
+      updateRecopyButton();
+      return;
+    }
     setStatus(summaryText(options.output === "clipboard_txt" ? "已复制到剪贴板。" : "导出完成。"), "success");
     window.setTimeout(collapsePanel, 1200);
   }
@@ -566,17 +572,17 @@
     updateRecopyButton();
 
     if (output === "clipboard_txt") {
-      await copyText(plainText);
-      return;
+      return { copied: await copyText(plainText, { allowSilentFailure: true }) };
     }
 
     if (output === "json") {
       downloadFile(`${safeTitle}-评论-${stamp}.json`, JSON.stringify(readableRows, null, 2), "application/json;charset=utf-8");
-      return;
+      return { copied: null };
     }
 
     const filename = `${safeTitle}-评论-${stamp}.csv`;
     downloadFile(filename, toCsv(readableRows), "text/csv;charset=utf-8");
+    return { copied: null };
   }
 
   function toPlainText(rows, video = {}) {
@@ -595,7 +601,7 @@
     return [...header, ...body].join("\n");
   }
 
-  async function copyText(text) {
+  async function copyText(text, options = {}) {
     if (!text.trim()) {
       throw new Error("没有可复制的评论内容。");
     }
@@ -603,27 +609,53 @@
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
-        return;
+        return true;
       }
     } catch {
       // Fall back to the textarea method below.
     }
 
+    const ok = copyTextWithTextarea(text);
+    if (ok) {
+      return true;
+    }
+
+    if (options.allowSilentFailure) {
+      return false;
+    }
+
+    throw new Error("复制到剪贴板失败，请重新点击「再复制」或改用下载 CSV/JSON。");
+  }
+
+  function copyTextWithTextarea(text) {
+    const activeElement = document.activeElement;
     const textarea = document.createElement("textarea");
     textarea.value = text;
     textarea.setAttribute("readonly", "readonly");
     textarea.style.position = "fixed";
-    textarea.style.left = "-9999px";
+    textarea.style.left = "0";
     textarea.style.top = "0";
+    textarea.style.width = "1px";
+    textarea.style.height = "1px";
+    textarea.style.padding = "0";
+    textarea.style.border = "0";
+    textarea.style.opacity = "0";
+    textarea.style.zIndex = "-1";
     document.body.appendChild(textarea);
-    textarea.focus();
+    textarea.focus({ preventScroll: true });
     textarea.select();
-    const ok = document.execCommand("copy");
-    textarea.remove();
-
-    if (!ok) {
-      throw new Error("复制到剪贴板失败，请改用下载 CSV/JSON。");
+    textarea.setSelectionRange(0, textarea.value.length);
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
     }
+    textarea.remove();
+    if (activeElement?.focus) {
+      activeElement.focus({ preventScroll: true });
+    }
+    return ok;
   }
 
   async function recopyLastText() {
