@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "B站评论导出",
+  "description": "快速导出当前 Bilibili 视频评论，自动去重，支持 CSV 和 JSON。",
+  "version": "0.1.0",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.bilibili.com/video/*"
+      ],
+      "js": [
+        "src/content.js"
+      ],
+      "css": [
+        "src/styles.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "host_permissions": [
+    "https://api.bilibili.com/*",
+    "https://www.bilibili.com/*"
+  ]
+}
