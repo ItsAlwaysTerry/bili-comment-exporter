@@ -301,6 +301,7 @@
       bvid,
       aid,
       title: data.title || bvid,
+      url: `https://www.bilibili.com/video/${bvid}/`,
       ownerName: data.owner?.name || "",
       ownerMid: data.owner?.mid || "",
       mixinKey: await getWbiMixinKey()
@@ -543,7 +544,7 @@
     const readableRows = buildReadableRows(state.rows);
 
     if (output === "clipboard_txt") {
-      await copyText(toPlainText(readableRows));
+      await copyText(toPlainText(readableRows, video));
       return;
     }
 
@@ -556,13 +557,20 @@
     downloadFile(filename, toCsv(readableRows), "text/csv;charset=utf-8");
   }
 
-  function toPlainText(rows) {
-    return rows.map((row) => {
+  function toPlainText(rows, video = {}) {
+    const header = [
+      `视频标题：${video.title || ""}`,
+      `视频链接：${video.url || ""}`,
+      "",
+      "评论内容："
+    ];
+    const body = rows.map((row) => {
       if (row.level === "一级") {
         return `一级：${row.comment}`;
       }
       return `  ${row.level}：${row.comment.trim()}`;
-    }).join("\n");
+    });
+    return [...header, ...body].join("\n");
   }
 
   async function copyText(text) {
