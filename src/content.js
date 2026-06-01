@@ -29,6 +29,12 @@
     startedAt: 0
   };
 
+  const OPTION_KEY = "bce-options";
+  const DEFAULT_OPTIONS = {
+    includeNested: true,
+    output: "clipboard_txt"
+  };
+
   function createPanel() {
     if (document.querySelector(".bce-panel")) {
       return;
@@ -46,28 +52,31 @@
       </div>
       <div class="bce-body">
         <div class="bce-row">
-          <label><input type="checkbox" data-bce-nested checked>含二级评论</label>
-          <select class="bce-select" data-bce-format>
-            <option value="csv">CSV</option>
-            <option value="json">JSON</option>
+          <label><input type="checkbox" data-bce-nested>含二级评论</label>
+          <select class="bce-select" data-bce-output>
+            <option value="clipboard_txt">复制文本</option>
+            <option value="csv">下载 CSV</option>
+            <option value="json">下载 JSON</option>
           </select>
         </div>
-        <div class="bce-status" data-bce-status>准备好了。打开视频页后点开始导出。</div>
+        <div class="bce-status" data-bce-status>准备好了。打开视频页后点提取并复制。</div>
         <div class="bce-row">
-          <button class="bce-button bce-button-primary" data-bce-start>开始导出</button>
+          <button class="bce-button bce-button-primary" data-bce-start>提取并复制</button>
           <button class="bce-button bce-button-secondary" data-bce-stop disabled>停止</button>
         </div>
-        <div class="bce-muted">直接调用评论接口，按 rpid 去重，不滚动页面。</div>
+        <div class="bce-muted">默认复制 TXT 语料到剪贴板，适合直接粘给 AI。</div>
       </div>
     `;
 
     document.documentElement.appendChild(panel);
+    restoreOptions(panel);
 
     panel.querySelector("[data-bce-start]").addEventListener("click", () => {
       const includeNested = panel.querySelector("[data-bce-nested]").checked;
-      const format = panel.querySelector("[data-bce-format]").value;
-      startExport({ includeNested, format }).catch((error) => {
-        setStatus(error.message || String(error), "error");
+      const output = panel.querySelector("[data-bce-output]").value;
+      saveOptions({ includeNested, output });
+      startExport({ includeNested, output }).catch((error) => {
+        setStatus(state.cancelled ? summaryText("已停止。") : error.message || String(error), state.cancelled ? "" : "error");
         setRunning(false);
         state.abortController = null;
       });
@@ -77,14 +86,90 @@
       cancelExport();
     });
 
-    panel.querySelector("[data-bce-collapse]").addEventListener("click", () => {
-      collapsePanel();
+    panel.querySelector("[data-bce-collapse]").addEventListener("click", (event) => {
+      event.stopPropagation();
+      togglePanel();
     });
 
     panel.querySelector("[data-bce-close]").addEventListener("click", () => {
       cancelExport();
       panel.remove();
     });
+
+    panel.querySelector("[data-bce-nested]").addEventListener("change", () => {
+      saveCurrentOptions(panel);
+    });
+
+    panel.querySelector("[data-bce-output]").addEventListener("change", () => {
+      saveCurrentOptions(panel);
+      updateStartButtonText(panel);
+    });
+
+    panel.addEventListener("click", (event) => {
+      if (!panel.classList.contains("bce-collapsed")) {
+        return;
+      }
+      if (event.target.closest("[data-bce-collapse]")) {
+        return;
+      }
+      expandPanel();
+    });
+  }
+
+  function restoreOptions(panel) {
+    const options = loadOptions();
+    panel.querySelector("[data-bce-nested]").checked = options.includeNested;
+    panel.querySelector("[data-bce-output]").value = options.output;
+    updateStartButtonText(panel);
+  }
+
+  function loadOptions() {
+    try {
+      return {
+        ...DEFAULT_OPTIONS,
+        ...JSON.parse(localStorage.getItem(OPTION_KEY) || "{}")
+      };
+    } catch {
+      return { ...DEFAULT_OPTIONS };
+    }
+  }
+
+  function saveCurrentOptions(panel) {
+    saveOptions({
+      includeNested: panel.querySelector("[data-bce-nested]").checked,
+      output: panel.querySelector("[data-bce-output]").value
+    });
+  }
+
+  function saveOptions(options) {
+    try {
+      localStorage.setItem(OPTION_KEY, JSON.stringify({
+        ...DEFAULT_OPTIONS,
+        ...options
+      }));
+    } catch {
+      // Remembering options is a convenience; exporting should still work without it.
+    }
+  }
+
+  function updateStartButtonText(panel = document.querySelector(".bce-panel")) {
+    if (!panel) {
+      return;
+    }
+    const output = panel.querySelector("[data-bce-output]").value;
+    panel.querySelector("[data-bce-start]").textContent = output === "clipboard_txt" ? "提取并复制" : "开始导出";
+  }
+
+  function togglePanel() {
+    const panel = document.querySelector(".bce-panel");
+    if (!panel) {
+      return;
+    }
+    if (panel.classList.contains("bce-collapsed")) {
+      expandPanel();
+    } else {
+      collapsePanel();
+    }
   }
 
   function collapsePanel() {
@@ -108,11 +193,16 @@
   }
 
   function cancelExport() {
+    if (!state.running) {
+      return;
+    }
     state.cancelled = true;
     if (state.abortController) {
       state.abortController.abort();
     }
-    setStatus("已发出停止指令，正在收尾。");
+    setRunning(false);
+    state.abortController = null;
+    setStatus(summaryText("已停止。"));
   }
 
   function setRunning(running) {
@@ -124,7 +214,7 @@
     panel.querySelector("[data-bce-start]").disabled = running;
     panel.querySelector("[data-bce-stop]").disabled = !running;
     panel.querySelector("[data-bce-nested]").disabled = running;
-    panel.querySelector("[data-bce-format]").disabled = running;
+    panel.querySelector("[data-bce-output]").disabled = running;
   }
 
   function setStatus(text, type = "") {
@@ -188,10 +278,10 @@
       return;
     }
 
-    exportRows(video, options.format);
+    await exportRows(video, options.output);
     setRunning(false);
     state.abortController = null;
-    setStatus(summaryText("导出完成。"), "success");
+    setStatus(summaryText(options.output === "clipboard_txt" ? "已复制到剪贴板。" : "导出完成。"), "success");
     window.setTimeout(collapsePanel, 1200);
   }
 
@@ -447,18 +537,63 @@
     await Promise.all(workers);
   }
 
-  function exportRows(video, format) {
+  async function exportRows(video, output) {
     const safeTitle = sanitizeFileName(video.title || video.bvid);
     const stamp = formatStamp(new Date());
-    const filename = `${safeTitle}-评论-${stamp}.${format}`;
     const readableRows = buildReadableRows(state.rows);
 
-    if (format === "json") {
-      downloadFile(filename, JSON.stringify(readableRows, null, 2), "application/json;charset=utf-8");
+    if (output === "clipboard_txt") {
+      await copyText(toPlainText(readableRows));
       return;
     }
 
+    if (output === "json") {
+      downloadFile(`${safeTitle}-评论-${stamp}.json`, JSON.stringify(readableRows, null, 2), "application/json;charset=utf-8");
+      return;
+    }
+
+    const filename = `${safeTitle}-评论-${stamp}.csv`;
     downloadFile(filename, toCsv(readableRows), "text/csv;charset=utf-8");
+  }
+
+  function toPlainText(rows) {
+    return rows.map((row) => {
+      if (row.level === "一级") {
+        return `一级：${row.comment}`;
+      }
+      return `  ${row.level}：${row.comment.trim()}`;
+    }).join("\n");
+  }
+
+  async function copyText(text) {
+    if (!text.trim()) {
+      throw new Error("没有可复制的评论内容。");
+    }
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+    } catch {
+      // Fall back to the textarea method below.
+    }
+
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "readonly");
+    textarea.style.position = "fixed";
+    textarea.style.left = "-9999px";
+    textarea.style.top = "0";
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    const ok = document.execCommand("copy");
+    textarea.remove();
+
+    if (!ok) {
+      throw new Error("复制到剪贴板失败，请改用下载 CSV/JSON。");
+    }
   }
 
   function toCsv(rows) {
